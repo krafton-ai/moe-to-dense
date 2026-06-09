@@ -1,0 +1,125 @@
+# Knowledge Distillation Configuration for Qwen3 MoE-to-Dense
+# Based on Minitron paper findings (arXiv:2407.14679, 2408.11796)
+
+# =============================================================================
+# FUTURE IMPROVEMENT: Teacher Fine-tuning
+# =============================================================================
+# The Minitron paper recommends first fine-tuning the teacher model on the
+# distillation dataset before pruning/distilling. This "teacher correction"
+# helps when the distillation data differs from the teacher's pre-training data.
+#
+# To implement later:
+# 1. Fine-tune Qwen3-30B-A3B on FineWeb-Edu for ~1 epoch
+# 2. Use the fine-tuned teacher for distillation
+# 3. Compare results with/without teacher fine-tuning
+#
+# For now, we start with the original teacher to establish baseline.
+# =============================================================================
+
+# Model paths
+teacher_model: "Qwen/Qwen3-30B-A3B"
+student_model: "./checkpoints/merging_ablation/top_16_grouped_weighted"
+output_dir: "./checkpoints/distilled"
+
+# Dataset (FineWeb-Edu recommended for quality)
+dataset:
+  name: "HuggingFaceFW/fineweb-edu"
+  config: "sample-10BT"  # 10B token sample, use "default" for full dataset
+  streaming: true
+  text_field: "text"
+
+# Distillation settings (per Minitron paper)
+distillation:
+  temperature: 1.0        # Minitron tested 0.1, 0.5, 1.0, 3.0; τ=1.0 works best
+  kd_loss_weight: 1.0     # Pure distillation, no task loss needed
+
+# Training hyperparameters (per Minitron paper)
+training:
+  learning_rate: 1.0e-4   # Peak LR
+  min_learning_rate: 1.0e-5
+  lr_scheduler: "cosine"
+  warmup_steps: 100
+  weight_decay: 0.01
+  gradient_clipping: 1.0
+
+# Batch configuration for 4x H200 (120GB each)
+batch:
+  per_device_batch_size: 4
+  gradient_accumulation_steps: 24
+  # Effective batch size = 4 GPUs × 4 per_device × 24 accum = 384
+  max_length: 4096
+
+# Precision
+precision:
+  bf16: true
+  tf32: true
+  gradient_checkpointing: true
+
+# Checkpointing
+checkpointing:
+  save_steps: 5000
+  logging_steps: 50
+
+# =============================================================================
+# PHASED TRAINING APPROACH
+# =============================================================================
+# Run with increasing --max-steps to validate before committing to full training
+
+phases:
+  # Phase 1: Dry run (sanity check)
+  dry_run:
+    max_steps: 100
+    expected_time: "5-10 minutes"
+    success_criteria: "Loss decreases, no OOM errors"
+
+  # Phase 2: Quick test (~1B tokens)
+  quick_test:
+    max_steps: 650        # 650 × 384 × 4096 ≈ 1B tokens
+    expected_time: "1-2 hours"
+    success_criteria: "Some coherent text generation"
+
+  # Phase 3: Medium training (~10B tokens)
+  medium:
+    max_steps: 6500
+    expected_time: "8-12 hours"
+    success_criteria: "Perplexity < 1000, mostly coherent generation"
+
+  # Phase 4: Full training (~100B+ tokens)
+  full:
+    max_steps: 65000
+    expected_time: "3-5 days"
+    success_criteria: "Perplexity < 50, good Winogrande/HellaSwag accuracy"
+
+  # Phase 5: Extended training (~160B tokens)
+  extended:
+    max_steps: 100000
+    expected_time: "5-7 days"
+    success_criteria: "Best possible quality recovery"
+
+# =============================================================================
+# EXAMPLE COMMANDS
+# =============================================================================
+#
+# Phase 1 - Dry run (single GPU, no DeepSpeed):
+#   python scripts/run_distillation.py \
+#     --teacher Qwen/Qwen3-30B-A3B \
+#     --student ./checkpoints/merging_ablation/top_16_grouped_weighted \
+#     --output-dir ./checkpoints/distilled/dry_run \
+#     --max-steps 100
+#
+# Phase 2+ - Multi-GPU with DeepSpeed:
+#   deepspeed --num_gpus=4 scripts/run_distillation.py \
+#     --teacher Qwen/Qwen3-30B-A3B \
+#     --student ./checkpoints/merging_ablation/top_16_grouped_weighted \
+#     --output-dir ./checkpoints/distilled \
+#     --deepspeed configs/ds_zero2_config.json \
+#     --max-steps 6500
+#
+# Resume from checkpoint:
+#   deepspeed --num_gpus=4 scripts/run_distillation.py \
+#     --teacher Qwen/Qwen3-30B-A3B \
+#     --student ./checkpoints/merging_ablation/top_16_grouped_weighted \
+#     --output-dir ./checkpoints/distilled \
+#     --deepspeed configs/ds_zero2_config.json \
+#     --max-steps 65000 \
+#     --resume-from-checkpoint ./checkpoints/distilled/checkpoint-6500

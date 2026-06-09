@@ -1,0 +1,68 @@
+# Quick ablation configuration
+# Minimal pipeline for fast iteration and testing
+# Skips distillation, uses fewer calibration samples
+
+# Pipeline metadata
+pipeline:
+  name: "qwen3_30b_quick_ablation"
+  source_model: "Qwen/Qwen3-30B-A3B"
+  target_params: 2_000_000_000
+  checkpoint_dir: "./checkpoints/quick_ablation"
+
+# Stage 1: MoE to Dense (reduced calibration)
+stage1_moe_to_dense:
+  enabled: true
+
+  importance:
+    calibration_dataset: "wikitext"
+    calibration_config: "wikitext-2-raw-v1"  # Smaller dataset
+    calibration_samples: 256  # Fewer samples
+    seq_length: 1024  # Shorter sequences
+    batch_size: 1
+
+  merge:
+    strategy: "importance_weighted"
+    tie_embeddings: false
+
+  eval:
+    enabled: true
+    perplexity: true
+    downstream: false
+
+# Stage 2: Aggressive single-step pruning (skip 4B intermediate)
+stage2_prune:
+  enabled: true
+
+  target:
+    hidden_size: 1024
+    ffn_hidden_size: 2816
+    num_attention_heads: 8
+    num_layers: 24
+
+  calibration:
+    dataset: "wikitext"
+    dataset_config: "wikitext-2-raw-v1"
+    max_samples: 256
+    seq_length: 1024
+
+  eval:
+    enabled: true
+    perplexity: true
+    downstream: false
+
+# Skip stage 3 (combined into stage 2)
+stage3_prune:
+  enabled: false
+
+# Skip distillation for quick ablation
+stage4_distill:
+  enabled: false
+
+# Global settings
+global:
+  dtype: "bfloat16"
+  device_map: "auto"
+  seed: 42
+  gradient_checkpointing: true
+  save_tokenizer: true
+  save_config: true

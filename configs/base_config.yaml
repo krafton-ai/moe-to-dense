@@ -1,0 +1,142 @@
+# Base configuration for Qwen3 MoE compression pipeline
+# This file defines the full pipeline from 30B MoE to 2B dense
+
+# Pipeline metadata
+pipeline:
+  name: "qwen3_30b_to_2b"
+  source_model: "Qwen/Qwen3-30B-A3B"
+  target_params: 2_000_000_000  # ~2B
+  checkpoint_dir: "./checkpoints/qwen3_30b_to_2b"
+
+# Stage 1: MoE to Dense conversion
+stage1_moe_to_dense:
+  enabled: true
+
+  # Expert importance collection
+  importance:
+    calibration_dataset: "wikitext"
+    calibration_config: "wikitext-103-raw-v1"
+    calibration_samples: 1024
+    seq_length: 2048
+    batch_size: 1
+
+  # Expert merging
+  merge:
+    strategy: "importance_weighted"  # Options: importance_weighted, top_k_average, uniform_average, single_expert
+    top_k: null  # For top_k_average strategy
+    tie_embeddings: false
+
+  # Evaluation after stage
+  eval:
+    enabled: true
+    perplexity: true
+    downstream: false
+
+# Stage 2: First pruning pass (8B -> 4B)
+stage2_prune:
+  enabled: true
+
+  # Target dimensions
+  target:
+    hidden_size: 1536      # From ~2048
+    ffn_hidden_size: 4096  # From ~5632
+    num_attention_heads: 12  # From ~16
+    num_layers: 28         # From ~36
+
+  # Calibration
+  calibration:
+    dataset: "wikitext"
+    dataset_config: "wikitext-103-raw-v1"
+    max_samples: 1024
+    seq_length: 2048
+
+  # Evaluation after stage
+  eval:
+    enabled: true
+    perplexity: true
+    downstream: false
+
+# Stage 3: Second pruning pass (4B -> 2B)
+stage3_prune:
+  enabled: true
+
+  # Target dimensions
+  target:
+    hidden_size: 1024
+    ffn_hidden_size: 2816
+    num_attention_heads: 8
+    num_layers: 24
+
+  # Calibration
+  calibration:
+    dataset: "wikitext"
+    dataset_config: "wikitext-103-raw-v1"
+    max_samples: 1024
+    seq_length: 2048
+
+  # Evaluation after stage
+  eval:
+    enabled: true
+    perplexity: true
+    downstream: false
+
+# Stage 4: Knowledge distillation (optional, can be skipped initially)
+stage4_distill:
+  enabled: false  # Set to true for full pipeline
+
+  # Teacher model (Stage 1 output or original)
+  teacher:
+    use_stage1_output: true
+    model_path: null  # Override with specific path if needed
+
+  # Training configuration
+  training:
+    learning_rate: 1.0e-4
+    min_learning_rate: 1.0e-5
+    lr_scheduler: "cosine"
+    warmup_ratio: 0.01
+    weight_decay: 0.01
+
+    # Batch settings
+    per_device_batch_size: 1
+    gradient_accumulation_steps: 8
+    total_batch_size: 64
+
+    # Duration
+    max_steps: 10000  # Adjust based on target tokens
+    num_epochs: -1    # Use max_steps instead
+
+    # Dataset
+    dataset: "wikitext"
+    dataset_config: "wikitext-103-raw-v1"
+    max_length: 2048
+
+  # Distillation settings
+  distillation:
+    temperature: 2.0
+    kd_loss_weight: 1.0
+
+  # Checkpointing
+  checkpointing:
+    save_steps: 1000
+    eval_steps: 500
+    logging_steps: 10
+
+  # Evaluation after stage
+  eval:
+    enabled: true
+    perplexity: true
+    downstream: true
+
+# Global settings
+global:
+  dtype: "bfloat16"
+  device_map: "auto"
+  seed: 42
+
+  # Resource settings
+  gradient_checkpointing: true
+
+  # Output
+  save_tokenizer: true
+  save_config: true

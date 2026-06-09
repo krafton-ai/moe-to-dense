@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moe-to-dense"
+version = "0.1.0"
+description = "Compress Mixture-of-Experts language models into dense models via expert merging and knowledge distillation."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Junhyuck Kim" }]
+keywords = ["mixture-of-experts", "moe", "model-compression", "knowledge-distillation", "llm"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    "torch>=2.6",
+    # transformers window is narrow: Qwen3 requires >=4.51 to load, while
+    # nvidia-modelopt 0.37 is only validated up to the 4.5x line.
+    "transformers>=4.51,<4.58",
+    "datasets>=2.18",
+    "accelerate>=0.30",
+    "tqdm",
+    "scipy",
+    "numpy",
+    "trl",
+    # Pin to the version the experiments used. 0.44+ changes the KDTrainer API
+    # (requires distill_config, FSDP2-only) and breaks scripts/run_distillation.py.
+    "nvidia-modelopt==0.37.0",
+]
+
+[project.optional-dependencies]
+train = [
+    "deepspeed>=0.14",
+]
+eval = [
+    # vLLM hard-pins torch (0.7.x -> 2.5.1), which conflicts with
+    # nvidia-modelopt 0.37's torch>=2.6. Use a torch-2.6-compatible line.
+    # If vLLM still conflicts in your environment, omit it and evaluate via the
+    # lm-eval HF backend: `accelerate launch -m lm_eval --model hf ...`.
+    "vllm>=0.8,<0.9",
+    "lm-eval>=0.4",
+]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[project.urls]
+Repository = "https://github.com/krafton-ai/moe-to-dense"
+
+[tool.setuptools]
+packages = ["modules"]
