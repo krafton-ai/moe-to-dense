@@ -3,6 +3,7 @@
 # Pruning and Distilling Mixture-of-Experts into Dense Language Models
 
 [![Paper](http://img.shields.io/badge/paper-arxiv.2605.28207-B31B1B.svg)](https://arxiv.org/abs/2605.28207)
+[![Models](https://img.shields.io/badge/models-%F0%9F%A4%97%20collection-FFD21E.svg)](https://huggingface.co/collections/jhyuckkim/moe-to-dense-pruned-and-distilled-dense-students)
 
 </div>
 
