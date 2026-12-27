@@ -3,9 +3,10 @@
 # DeepSeek-V2-Lite Cross-Model Validation Pipeline
 # ============================================================
 # Runs on GPUs 4-7:
-#   Stage 1: Score + merge 4 configs (SF, CP, AWP, DO-AWP) + 2 baselines
-#   Stage 2: Distill all 6 configs (serial, 4 GPUs)
-#   Stage 3: Evaluate all
+#   Stage 1: Score + merge at K=6 and K=12
+#   Stage 2: Build 2 random baselines
+#   Stage 3: Distill 8 scored students and 2 baselines (serial, 4 GPUs)
+#   Stage 4: Evaluate all
 #
 # Usage:
 #   cd <repo-root>
@@ -51,7 +52,7 @@ log ""
 log "STAGE 1: Score experts and build merged checkpoints"
 log "============================================================"
 
-if [ -f "${BASE_DIR}/validation_results.json" ]; then
+if [ -f "${BASE_DIR}/validation_results_v3.json" ]; then
     log "Scoring already done — skipping"
 else
     CUDA_VISIBLE_DEVICES=4 uv run python scripts/run_cross_model_validation.py \
@@ -163,14 +164,18 @@ log ""
 log "STAGE 3: Distill all configs"
 log "============================================================"
 
-# List of all configs to distill
+# Selected DeepSeek checkpoints for each score at K=6 and K=12 (Table 26).
 CONFIGS=(
     "merged_random_init"
     "merged_random_mlp"
-    "merged_sf"
-    "merged_cp"
-    "merged_awp"
-    "merged_do_awp"
+    "merged_sf_k6_ucp"
+    "merged_sf_k12_rc_pcp"
+    "merged_cp_k6_ucp"
+    "merged_cp_k12_rr_ucp"
+    "merged_awp_k6_ucp"
+    "merged_awp_k12_rr_ucp"
+    "merged_do_awp_k6_ucp"
+    "merged_do_awp_k12_rc_ucp"
 )
 
 TOTAL=${#CONFIGS[@]}

@@ -215,6 +215,7 @@ class ExpertImportanceCollector:
             top_k: Number of experts selected per token (auto-detected if None).
         """
         self.model = model
+        self._attention_mask: torch.Tensor | None = None
         self.num_experts = num_experts
         self.top_k = top_k
         self.hooks: list[torch.utils.hooks.RemovableHandle] = []
@@ -274,6 +275,14 @@ class ExpertImportanceCollector:
             # Output shape: (batch_size * seq_len, num_experts) for Qwen3
             # (Qwen3 reshapes hidden_states to 2D before the gate linear)
             router_logits = output
+            # Count only real tokens, including EOS when it doubles as the pad ID.
+            if self._attention_mask is not None:
+                mask = self._attention_mask.to(device=output.device, dtype=torch.bool)
+                if mask.ndim != 2 or (output.ndim == 3 and mask.shape != output.shape[:2]):
+                    raise ValueError("Expected a [batch, sequence] router attention mask")
+                router_logits = output.reshape(-1, output.shape[-1])[mask.reshape(-1)]
+                if not router_logits.shape[0]:
+                    return
 
             # Compute routing probabilities
             router_probs = torch.softmax(router_logits, dim=-1)  # (T, E) where T=B*S
@@ -475,18 +484,22 @@ class ExpertImportanceCollector:
 
         try:
             for batch in iterator:
+                self._attention_mask = None
                 # Move batch to model device
                 if isinstance(batch, dict):
                     batch = {
                         k: v.to(next(self.model.parameters()).device) if isinstance(v, torch.Tensor) else v
                         for k, v in batch.items()
                     }
+                    self._attention_mask = batch.get("attention_mask")
                     self.model(**batch)
                 elif isinstance(batch, (list, tuple)):
                     batch = [
                         v.to(next(self.model.parameters()).device) if isinstance(v, torch.Tensor) else v
                         for v in batch
                     ]
+                    if len(batch) > 1:
+                        self._attention_mask = batch[1]
                     self.model(*batch)
                 else:
                     batch = batch.to(next(self.model.parameters()).device)
@@ -496,6 +509,7 @@ class ExpertImportanceCollector:
                 if max_samples and samples_processed >= max_samples:
                     break
         finally:
+            self._attention_mask = None
             self.remove_hooks()
 
         return self.get_importance_scores(normalize=True)

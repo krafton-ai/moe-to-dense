@@ -69,6 +69,7 @@ class GramCollector:
 
     def __init__(self, model: nn.Module):
         self.model = model
+        self._attention_mask: torch.Tensor | None = None
         self.hooks: list[torch.utils.hooks.RemovableHandle] = []
 
         config = model.config
@@ -115,6 +116,14 @@ class GramCollector:
 
             B, S, D = h.shape
             h_flat = h.reshape(-1, D)
+            # Sample from valid tokens only, so padding never consumes the token budget.
+            if self._attention_mask is not None:
+                mask = self._attention_mask.to(device=h.device, dtype=torch.bool)
+                if mask.shape != (B, S):
+                    raise ValueError("Expected a [batch, sequence] Gram attention mask")
+                h_flat = h_flat[mask.reshape(-1)]
+                if not h_flat.shape[0]:
+                    return
             N = h_flat.shape[0]
 
             # Subsample tokens for efficiency
@@ -254,6 +263,7 @@ class GramCollector:
 
         try:
             for batch in iterator:
+                self._attention_mask = None
                 if isinstance(batch, dict):
                     batch = {
                         k: v.to(next(self.model.parameters()).device)
@@ -261,6 +271,7 @@ class GramCollector:
                         else v
                         for k, v in batch.items()
                     }
+                    self._attention_mask = batch.get("attention_mask")
                     self.model(**batch)
                 else:
                     batch = batch.to(next(self.model.parameters()).device)
@@ -270,6 +281,7 @@ class GramCollector:
                 if max_samples and samples >= max_samples:
                     break
         finally:
+            self._attention_mask = None
             self.remove_hooks()
 
         return self.get_gram_matrices()

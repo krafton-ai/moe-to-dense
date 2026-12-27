@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Full 30-combo PPL sweep: 6 scoring × 5 grouping methods.
+Full 35-combo PPL sweep: 7 scoring × 5 grouping methods.
 
 For each combo, sweeps K ∈ {8, 16, 32, 64, 128} × scaling ∈ {uniform, proportional},
 picks the best (K, scaling) by PPL, and saves the merged checkpoint.
 
 Reuses existing PPL results from grid_results.json where available.
-Outputs: full_grid_results.json with all 30 best configs + distillation queue.
+Outputs: full_grid_ppl.json with all 35 best configs + distillation queue.
 
 Usage:
     CUDA_VISIBLE_DEVICES=4,5,6,7 uv run python scripts/run_full_grid_ppl.py
@@ -60,7 +60,7 @@ def main():
     MERGED_DIR.mkdir(parents=True, exist_ok=True)
 
     print("=" * 70)
-    print("Full 30-Combo PPL Sweep: 6 scoring × 5 grouping")
+    print("Full 35-Combo PPL Sweep: 7 scoring × 5 grouping")
     print("=" * 70)
 
     # Load model
@@ -181,7 +181,7 @@ def main():
             return float("inf")
         return torch.exp(torch.tensor(total_loss / total_tokens)).item()
 
-    # Define all 30 combos
+    # Define all 35 combos
     SCORINGS = ["selection_freq", "preselect_prob", "postselect_prob", "conditional_prob", "gram_logdet", "reap", "gld_reap"]
     GROUPINGS = ["round_robin", "weight_cluster", "router_cluster", "dominant_expert", "output_cluster"]
 
@@ -213,7 +213,7 @@ def main():
                     # Need to compute PPL
                     try:
                         config = MergingConfig(
-                            scoring=scoring if scoring not in ("gram_logdet", "reap") else "conditional_prob",
+                            scoring="conditional_prob" if scoring in ("gram_logdet", "reap", "gld_reap") else scoring,
                             grouping=grouping, scaling=scaling,
                             top_k=None if k == 128 else k,
                         )
@@ -222,7 +222,7 @@ def main():
                         if scoring == "gram_logdet":
                             scores = gld_scores_by_k.get(k, scoring_scores["conditional_prob"])
                         elif scoring == "gld_reap":
-                            scores = gld_reap_scores_by_k.get(k, reap_scores)
+                            scores = gld_reap_scores_by_k[k]
                         elif scoring == "reap":
                             scores = reap_scores
                         else:
@@ -274,7 +274,7 @@ def main():
         }}, f, indent=2)
 
     # Merge and save best configs for distillation
-    print(f"\n[7] Saving merged checkpoints for 30 best configs...")
+    print(f"\n[7] Saving merged checkpoints for 35 best configs...")
     distill_queue = []
 
     for (scoring, grouping), best in sorted(best_per_combo.items()):
@@ -287,7 +287,7 @@ def main():
             continue
 
         config = MergingConfig(
-            scoring=scoring if scoring not in ("gram_logdet", "reap") else "conditional_prob",
+            scoring="conditional_prob" if scoring in ("gram_logdet", "reap", "gld_reap") else scoring,
             grouping=grouping, scaling=scaling,
             top_k=None if k == 128 else k,
         )
@@ -305,6 +305,8 @@ def main():
 
         if scoring == "gram_logdet":
             scores = gld_scores_by_k.get(k, scoring_scores["conditional_prob"])
+        elif scoring == "gld_reap":
+            scores = gld_reap_scores_by_k[k]
         elif scoring == "reap":
             scores = reap_scores
         else:

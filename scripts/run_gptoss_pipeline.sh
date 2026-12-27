@@ -7,8 +7,8 @@
 #   K=8:  4 scorings x 5 groupings x 2 scalings = 40 PPL configs
 #   Total: 48 PPL evaluations
 #
-# After PPL sweep, selects top-1 config per scoring method (4 total)
-# and distills only those 4 selected configs.
+# Select the lowest-PPL config per (scoring method, K) for Table 27
+# and distill the 8 scored students plus 2 random baselines.
 #
 # GPT-OSS-20B specifics:
 #   - 24 layers, 32 experts, top-4 active, intermediate=2880
@@ -74,14 +74,13 @@ CUDA_VISIBLE_DEVICES=0 uv run python scripts/run_gptoss_validation.py \
 log "PPL sweep complete. Results at ${BASE_DIR}/validation_results_v3.json"
 
 # ============================================================
-# STAGE 2: Select top-1 config per scoring method for distillation
+# STAGE 2: Select one config for each (scoring method, K)
 # ============================================================
 log ""
 log "STAGE 2: Select top configs for distillation"
 log "============================================================"
 
-# Python snippet reads the results JSON and picks top-1 config per scoring
-SELECTED_CONFIGS=$(uv run python3 -c "
+SELECTED_LIST=$(uv run python3 -c "
 import json, sys
 from pathlib import Path
 
@@ -96,37 +95,19 @@ with open(results_path) as f:
 # Filter out failed configs
 valid = [r for r in results if r['ppl'] < 1e8]
 
-# Pick best (lowest PPL) config per scoring method
-scoring_bests = {}
-for r in valid:
-    s = r['scoring']
-    if s not in scoring_bests or r['ppl'] < scoring_bests[s]['ppl']:
-        scoring_bests[s] = r
-
-# Print selected configs (one per line, format: config_name)
+# Select separately for pure pruning and merging.
 selected = []
-for s in ['SF', 'CP', 'AWP', 'DO-AWP']:
-    if s in scoring_bests:
-        cfg = scoring_bests[s]
-        name = cfg['config']
-        selected.append(name)
-        print(f'  {s}: merged_{name} (PPL={cfg[\"ppl\"]:.0f}, K={cfg[\"K\"]}, '
-              f'grouping={cfg.get(\"grouping\", \"-\")}, scaling={cfg[\"scaling\"]})',
-              file=sys.stderr)
+for scoring in ['SF', 'CP', 'AWP', 'DO-AWP']:
+    for k in (4, 8):
+        candidates = [r for r in valid if r['scoring'] == scoring and r['K'] == k]
+        if not candidates:
+            sys.exit(f'No valid PPL for {scoring} K={k}')
+        best = min(candidates, key=lambda r: r['ppl'])
+        selected.append(best['config'])
+        print(f'  {scoring} K={k}: merged_{best[\"config\"]} (PPL={best[\"ppl\"]:.0f})', file=sys.stderr)
 
-# Output just the config names (space-separated) for bash
 print(' '.join(selected))
-" 2>&1)
-
-# Parse: stderr lines start with spaces (for logging), stdout is the config list
-SELECTED_LIST=""
-while IFS= read -r line; do
-    if [[ "${line}" == "  "* ]]; then
-        log "${line}"
-    else
-        SELECTED_LIST="${line}"
-    fi
-done <<< "${SELECTED_CONFIGS}"
+") || exit 1
 
 if [ -z "${SELECTED_LIST}" ]; then
     log "ERROR: No configs selected for distillation. Check PPL results."
